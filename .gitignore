@@ -1,0 +1,24 @@
+cd ~/voice-assistant-cpp
+cat << 'EOF' > .gitignore
+# Binario compilado
+asistente
+*.o
+*.out
+
+# Modelos pesados
+models/
+*.bin
+*.gguf
+*.onnx
+*.onnx.json
+
+# Audio, salidas temporales y logs
+*.wav
+*.raw
+qwen_out.txt
+qwen_prompt.txt
+*.log
+EOF
+
+llama.cpp/
+whisper.cpp/
