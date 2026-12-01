@@ -1,6 +1,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -8,12 +9,15 @@
 #include <sstream>
 #include <string>
 
+namespace fs = std::filesystem;
+
 const std::string HOME_DIR        = std::getenv("HOME") ? std::getenv("HOME") : "/data/data/com.termux/files/home";
+const std::string RAW_M4A         = HOME_DIR + "/live.m4a";
 const std::string AUDIO_IN        = HOME_DIR + "/input.wav";
 const std::string QWEN_OUT        = HOME_DIR + "/qwen_out.txt";
 const std::string WHISPER_MODEL   = HOME_DIR + "/voice-assistant-cpp/models/whisper/ggml-base.bin";
 const std::string QWEN_MODEL      = HOME_DIR + "/voice-assistant-cpp/models/qwen/qwen2.5-1.5b-instruct-q4_k_m.gguf";
-const std::string PIPER_BIN       = "piper";
+const std::string PIPER_BIN       = "/data/data/com.termux/files/usr/bin/piper";
 const std::string PIPER_VOICE_DIR = HOME_DIR + "/voice-assistant-cpp/models/piper";
 const std::string PIPER_VOICE_ID  = "es_MX-claude-high";
 
@@ -88,14 +92,30 @@ bool is_banner_or_meta_line(const std::string& line) {
     return false;
 }
 
-bool record_audio() {
-    std::cout << "\n>>> HABLA AHORA (12 segundos) <<<\n" << std::flush;
-    std::string cmd = "AUDIODRIVER=pulseaudio rec -q -r 16000 -c 1 -b 16 \"" + AUDIO_IN + "\" trim 0 12";
-    int code = std::system(cmd.c_str());
+bool record_audio(int seconds = 10) {
+    fs::remove(RAW_M4A);
+    fs::remove(AUDIO_IN);
+
+    std::cout << "\n>>> HABLA AHORA (" << seconds << "s) <<<\n" << std::flush;
+    std::string rec_cmd =
+        "termux-microphone-record -q >/dev/null 2>&1; "
+        "termux-microphone-record -f \"" + RAW_M4A + "\" -l " + std::to_string(seconds) +
+        " && sleep " + std::to_string(seconds + 1);
+
+    int code = std::system(rec_cmd.c_str());
     std::cout << ">>> Fin de grabación <<<\n" << std::flush;
 
     if (code != 0) {
         std::cerr << "[Error rec] Código de salida: " << code << "\n";
+        return false;
+    }
+
+    std::string conv_cmd =
+        "ffmpeg -y -loglevel error -i \"" + RAW_M4A + "\" "
+        "-af \"volume=10dB,alimiter=limit=0.9\" -ar 16000 -ac 1 -c:a pcm_s16le \"" + AUDIO_IN + "\"";
+
+    if (std::system(conv_cmd.c_str()) != 0 || !fs::exists(AUDIO_IN) || fs::file_size(AUDIO_IN) <= 44) {
+        std::cerr << "[Error ffmpeg] No se pudo generar input.wav.\n";
         return false;
     }
     return true;
@@ -110,8 +130,8 @@ std::string transcribe_audio() {
 std::string ask_llm(const std::string& user_text) {
     std::cout << "[Qwen] Pensando...\n" << std::flush;
     const std::string instruction =
-        "Eres un asistente de voz amable, claro y natural. Responde siempre en español "
-        "como en una conversación normal, sin listas ni formato markdown.";
+        "Eres Jarvis-son, un asistente de voz amable, claro y cortés. Responde siempre en español "
+        "sin listas ni formato markdown y con información centrada y certera.";
     std::string prompt = instruction + " Usuario dice: " + user_text;
 
     std::string safe_prompt = escape_quotes(prompt);
@@ -120,7 +140,7 @@ std::string ask_llm(const std::string& user_text) {
     std::string cmd =
         "script -q -c \"llama-cli -m \\\"" + QWEN_MODEL + "\\\" "
         "-p \\\"" + safe_prompt + "\\\" "
-        "-n 120 -c 1024 -t 4 --temp 0.6 --single-turn\" \"" + QWEN_OUT + "\" >/dev/null 2>&1";
+        "-n 250 -c 4096 -t 4 --temp 0.6 --single-turn\" \"" + QWEN_OUT + "\" >/dev/null 2>&1";
 
     std::system(cmd.c_str());
 
@@ -157,7 +177,7 @@ std::string ask_llm(const std::string& user_text) {
         if (!past_menu) continue;
         if (is_banner_or_meta_line(line)) continue;
 
-        if (line.find("Eres un asistente de voz amable") != std::string::npos) {
+        if (line.find("Eres Jarvis-son") != std::string::npos) {
             size_t u_pos = line.find(user_text);
             if (u_pos != std::string::npos) {
                 std::string tail = line.substr(u_pos + user_text.size());
@@ -203,18 +223,26 @@ void speak_text(const std::string& response_text) {
     }
 }
 
-int main() {
-    std::cout << "=== Asistente de Voz Local (Termux C++) ===\n";
+int main(int argc, char* argv[]) {
+    int seconds = 10;
+    if (argc > 1) {
+        try {
+            int parsed = std::stoi(argv[1]);
+            if (parsed > 0 && parsed <= 30) seconds = parsed;
+        } catch (...) {
+        }
+    }
+
+    std::cout << "=== Jarvis-son (Termux C++) ===\n";
     std::cout << "Presiona ENTER para hablar, o escribe 'salir' + ENTER para terminar.\n";
 
     std::string line;
     while (true) {
         std::cout << "\n> Presiona ENTER para grabar... " << std::flush;
-        std::getline(std::cin, line);
+        if (!std::getline(std::cin, line)) break;
         if (line == "salir" || line == "exit") break;
 
-        if (!record_audio()) {
-            std::cerr << "Error al grabar audio con rec.\n";
+        if (!record_audio(seconds)) {
             continue;
         }
 
